@@ -59,7 +59,7 @@ Estas fórmulas están diseñadas para que SQL y Posible SQL **nunca se traslape
 Google Ads en vivo **sólo** alimenta 3 cosas (decisión explícita del cliente):
 1. La tarjeta **Gasto** (Resumen Ejecutivo).
 2. La tarjeta **Conversiones** y **CPA · Lead** (Gasto ÷ Conversiones, ambos en vivo).
-3. La pestaña **Términos de búsqueda** (no existe en ningún Sheet; si la API no responde, esa pestaña muestra un aviso en vez de una tabla vacía).
+3. La pestaña **Palabras clave** (no existe en ningún Sheet; si la API no responde, esa pestaña muestra un aviso en vez de una tabla vacía).
 
 **Todo lo demás** — MQL, Posible SQL, SQL, sus CPA, la tabla y gráficas mensuales, "Detalle de Leads" y "Por plaza" — sigue viniendo de los Google Sheets, sin importar si Google Ads en vivo está funcionando o no. El Gasto usado para CPA·MQL/Posible SQL/SQL es siempre el del Sheet "Resumen mensual", nunca el de la API.
 
@@ -69,8 +69,8 @@ Por eso vas a ver dos números de "Gasto" ligeramente distintos en el dashboard 
 - Inversión: Sheet "Reporte Comercial", pestaña "Resumen mensual por plaza" — columna A (Mes), E (Inversión Nuevo León), H (Inversión CDMX y Estado de México).
 - Leads: Sheet "Plato - LEADS", columna "Ciudad", agrupada en esas mismas 2 plazas.
 
-## 8. Pestaña "Términos de búsqueda"
-Por cada término que activó la pauta: Estado (agregada/excluida como keyword), Impresiones, Interacciones, % Interacción, Costo promedio, Costo, % Conversión, Conversiones, Costo por conversión. Sólo funciona con la API en vivo conectada.
+## 8. Pestaña "Palabras clave"
+Por cada palabra clave configurada en la cuenta (las que activan la pauta): Estado (Activa/Pausada/Removida), Impresiones, Interacciones, % Interacción, Costo promedio, Costo, % Conversión, Conversiones, Costo por conversión. Sólo funciona con la API en vivo conectada.
 
 ## 9. Bug corregido: filas sin fecha
 Una fila con "Fecha" vacía en el Sheet de leads (ej. una fila en blanco) hacía que TODO el conteo de Leads/MQL/Posible SQL/SQL se fuera a 0, sin ningún aviso. Ya está corregido: esas filas se ignoran solas.
