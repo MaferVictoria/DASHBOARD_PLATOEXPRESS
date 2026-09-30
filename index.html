@@ -194,7 +194,8 @@
         <span class="fb-label">Plaza</span>
         <select id="plazaSelector" style="padding:.55rem 1rem;border-radius:8px;border:1px solid var(--border);background:#eef2ef;font-weight:700;font-size:.85rem;color:var(--text);">
           <option value="all">Todas las plazas</option>
-          <option value="Nuevo León">Nuevo León</option>
+          <option value="Nuevo León">Nuevo León (incluye Coahuila)</option>
+          <option value="San Luis Potosí y Guanajuato">San Luis Potosí y Guanajuato</option>
           <option value="CDMX y Estado de México">CDMX y Estado de México</option>
         </select>
       </div>
@@ -204,7 +205,7 @@
       <div class="chart-card">
         <h3>Gastado vs. generado por plaza</h3>
         <div class="chart-container"><canvas id="chartPlaza"></canvas></div>
-        <div class="chart-note">Usa el mismo filtro de periodo de arriba. La inversión viene de la pestaña "Resumen mensual por plaza" (sólo distingue Nuevo León vs. el resto), así que los leads de CDMX y Estado de México se agrupan juntos para poder comparar.</div>
+        <div class="chart-note">Usa el mismo filtro de periodo de arriba. La inversión sale de emparejar el nombre de campaña de Google Ads en vivo con cada plaza — requiere que la API esté conectada.</div>
       </div>
 
       <div class="table-card">
@@ -249,9 +250,27 @@ const SHEET_ID_LEADS = '1QEZ_w30onOHOLN_VJ4pUt5e90LC9z4ZXILa5Qz7vrA8';
 const TAB_LEADS = 'Hoja 1';
 const SHEET_ID_ADS = '1ToVcoGqYLd3PR6HghpyjQrVPCWEttkBbSxG2wKigwaI';
 const TAB_ADS_RESUMEN = 'Resumen mensual';
-const TAB_ADS_PLAZA = 'Resumen mensual por plaza';
 const PLAZA_NL = 'Nuevo León';
+const PLAZA_SLP_GTO = 'San Luis Potosí y Guanajuato';
 const PLAZA_CDMX_EDOMEX = 'CDMX y Estado de México';
+const ALL_PLAZAS = [PLAZA_NL, PLAZA_SLP_GTO, PLAZA_CDMX_EDOMEX];
+
+/* Mapa de campaña de Google Ads -> plaza. El gasto "Por plaza" ahora sale
+   de emparejar el nombre EXACTO de campaña (tal cual aparece en Google Ads)
+   contra esta tabla, en vez de una pestaña de Sheet. Si agregan/renombran
+   campañas de plaza a futuro, se actualiza aquí. */
+const CAMPAIGN_PLAZA_MAP = {
+  'RO_MX_PMX_PRO_MTY&COA_ComedoresIndustriales': PLAZA_NL,
+  'Plato Express | 2023 | MTY-COA': PLAZA_NL,
+  'RO_MX_SEA_PRO_SLP&MX&LG_ComedoresIndustriales': PLAZA_SLP_GTO,
+  'RO_MX_SEA_PRO_LG_ComedoresIndustriales': PLAZA_SLP_GTO,
+  'RO_MX_PMX_PRO_SLP&LG_ComedoresIndustriales': PLAZA_SLP_GTO,
+  'RO_MX_SEA_PRO_CDMX_ComedoresIndustriales': PLAZA_CDMX_EDOMEX,
+};
+function plazaForCampaign(campaignName){
+  const name = (campaignName||'').trim();
+  return CAMPAIGN_PLAZA_MAP[name] || null;
+}
 
 // Dominios de correo personal -> NO cuentan como MQL. Ajustable a futuro.
 const PERSONAL_EMAIL_DOMAINS = new Set([
@@ -337,45 +356,15 @@ async function fetchAdsResumenMensualRaw(sheetId, sheetName){
 }
 
 /* =========================================================================
-   FETCH ESPECÍFICO: pestaña "Resumen mensual por plaza". Columnas
-   confirmadas con el cliente: A=Mes (número 1-12), E=Inversión Nuevo León,
-   H=Inversión CDMX y Estado de México. La cantidad de filas es dinámica
-   (crece cada mes), así que se lee hasta encontrar la primera fila sin Mes.
-   ========================================================================= */
-async function fetchAdsPlazaRaw(sheetId, sheetName){
-  const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json&headers=0&sheet=${encodeURIComponent(sheetName)}`;
-  const res = await fetch(url);
-  if(!res.ok) throw new Error(`HTTP ${res.status} al leer "${sheetName}"`);
-  const text = await res.text();
-  const match = text.match(/setResponse\(([\s\S]*)\);?\s*$/);
-  if(!match) throw new Error(`No se pudo leer "${sheetName}"`);
-  const json = JSON.parse(match[1]);
-  if(json.status === 'error') throw new Error(json.errors?.[0]?.detailed_message || `Error en "${sheetName}"`);
-  const rows = json.table.rows || [];
-  const cellNum = (row, idx) => { const c = row && row.c ? row.c[idx] : null; if(!c) return 0; return (typeof c.v === 'number') ? c.v : 0; };
-  const out = [];
-  // Filas 4 en adelante en la hoja (índice 3+ en 0-based) son datos; A=idx0(Mes), E=idx4(Inversión NL), H=idx7(Inversión CDMX/Edomex).
-  for(let i=3; i<rows.length; i++){
-    const row = rows[i];
-    const mesNum = cellNum(row,0);
-    if(!(mesNum>=1 && mesNum<=12)) continue; // fila vacía o fuera de rango -> se ignora
-    out.push({
-      fecha: new Date(2026, mesNum-1, 1),
-      spendNL: cellNum(row,4),
-      spendCDMXEdomex: cellNum(row,7),
-    });
-  }
-  return out;
-}
-
-/* =========================================================================
-   Normalización de la respuesta de /api/google-ads-data. A partir de este
-   cambio, Google Ads en vivo SOLO alimenta 3 cosas (decisión explícita del
-   cliente): Gasto, Conversiones y la pestaña de Palabras clave. Todo
-   lo demás (MQL, Posible SQL, SQL, sus CPA, la tabla y gráficas mensuales,
-   "Detalle de Leads" y "Por plaza") sigue viniendo de los Google Sheets,
-   exactamente como antes de conectar la API — por eso ALL_ADS_SHEET se trae
-   siempre, en paralelo, sin importar si la API en vivo funciona o no.
+   Normalización de la respuesta de /api/google-ads-data. Google Ads en vivo
+   alimenta: Gasto, Conversiones y la pestaña de Palabras clave (decisión
+   explícita del cliente), Y ADEMÁS el gasto por plaza en la pestaña "Por
+   plaza" (emparejando campaign.name contra CAMPAIGN_PLAZA_MAP) — esto último
+   no tiene ningún respaldo en Sheets, así que si la API no responde, "Por
+   plaza" avisa en vez de mostrar gasto en $0 engañoso.
+   MQL, Posible SQL, SQL, sus CPA, y la tabla/gráficas mensuales del Resumen
+   Ejecutivo siguen viniendo del Sheet "Resumen mensual" (ALL_ADS_SHEET),
+   sin importar si la API en vivo funciona o no.
    ========================================================================= */
 function normalizeLiveAdsData(apiData){
   const byDate = {};
@@ -397,13 +386,29 @@ function normalizeLiveAdsData(apiData){
     cost: Number(r.Cost)||0,
     conversions: Number(r.Conversions)||0,
   })).filter(r => r.fecha);
-  return { adsDaily, keywords };
+
+  // Gasto por plaza: se arma re-agrupando campaignDaily por (fecha, plaza),
+  // emparejando el nombre de campaña contra CAMPAIGN_PLAZA_MAP. Las campañas
+  // que no están en el mapa (nacionales, de marca, etc.) simplemente no
+  // cuentan para este desglose — es intencional, no un error.
+  const byDatePlaza = {};
+  (apiData.campaignDaily || []).forEach(r => {
+    const plaza = plazaForCampaign(r.Campaign);
+    if(!plaza) return;
+    const key = r.Date + '|' + plaza;
+    if(!byDatePlaza[key]) byDatePlaza[key] = { fecha: parseAnyDate(r.Date), plaza, spend: 0 };
+    byDatePlaza[key].spend += Number(r.Cost)||0;
+  });
+  const adsByPlaza = Object.values(byDatePlaza).filter(r => r.fecha);
+
+  return { adsDaily, keywords, adsByPlaza };
 }
 
 let IS_ADS_LIVE = false;
 let RAW_ADS_SHEET_ERROR = null;
-let ALL_ADS_LIVE = [];   // Gasto/Conversiones en vivo (o el mismo Sheet como respaldo si la API falla)
-let ALL_ADS_SHEET = [];  // SIEMPRE del Sheet — alimenta todo lo demás
+let ALL_ADS_LIVE = [];       // Gasto/Conversiones en vivo (o el mismo Sheet como respaldo si la API falla)
+let ALL_ADS_SHEET = [];      // SIEMPRE del Sheet — alimenta MQL/Posible SQL/SQL y sus CPA
+let ALL_ADS_LIVE_BY_PLAZA = []; // Gasto por plaza, SOLO en vivo (sin respaldo, no existe en ningún Sheet)
 let ALL_KEYWORDS = [];
 
 async function loadPaidMedia(){
@@ -418,10 +423,12 @@ async function loadPaidMedia(){
     const normalized = normalizeLiveAdsData(json);
     liveAdsDaily = normalized.adsDaily;
     ALL_KEYWORDS = normalized.keywords;
+    ALL_ADS_LIVE_BY_PLAZA = normalized.adsByPlaza;
     IS_ADS_LIVE = true;
   }catch(err){
     IS_ADS_LIVE = false;
     ALL_KEYWORDS = [];
+    ALL_ADS_LIVE_BY_PLAZA = [];
   }
 
   const sheetAds = await sheetPromise;
@@ -446,17 +453,12 @@ function spendLiveForRange(range){ return sumMetricForRange(ALL_ADS_LIVE, range,
 function conversionsLiveForRange(range){ return sumMetricForRange(ALL_ADS_LIVE, range, IS_ADS_LIVE?'day':'month', 'googleLeads'); }
 function spendSheetForRange(range){ return sumMetricForRange(ALL_ADS_SHEET, range, 'month', 'spend'); }
 
-let RAW_PLAZA_ERROR = null;
-async function loadPlazaData(){
-  try{ RAW_PLAZA_ERROR = null; return await fetchAdsPlazaRaw(SHEET_ID_ADS, TAB_ADS_PLAZA); }
-  catch(err){ RAW_PLAZA_ERROR = err.message; return []; }
-}
-
-/* Agrupa la Ciudad del Sheet de leads en las mismas 2 plazas que usa el
-   Sheet de inversión (que sólo separa Nuevo León vs. el resto). */
+/* Agrupa la Ciudad del Sheet de leads en una de las 3 plazas. Coahuila entra
+   junto con Nuevo León (la campaña de esa plaza cubre "MTY&COA"). */
 function plazaGroupFromCiudad(ciudad){
   const c = normKey(ciudad);
-  if(c.includes('nuevo leon')) return PLAZA_NL;
+  if(c.includes('nuevo leon') || c.includes('coahuila')) return PLAZA_NL;
+  if(c.includes('san luis potosi') || c.includes('guanajuato')) return PLAZA_SLP_GTO;
   if(c.includes('cdmx') || c.includes('estado de mexico') || c.includes('ciudad de mexico')) return PLAZA_CDMX_EDOMEX;
   return 'Otra plaza';
 }
@@ -527,9 +529,8 @@ function isPersonalEmail(email){
    ========================================================================= */
 let RAW = {};
 let ALL_LEADS = [];
-let ALL_ADS_PLAZA = [];
 let filters = { preset:'all', customStart:null, customEnd:null, compare:false };
-let plazaFilter = 'all'; // 'all' | PLAZA_NL | PLAZA_CDMX_EDOMEX
+let plazaFilter = 'all'; // 'all' | uno de ALL_PLAZAS
 
 /* =========================================================================
    FILTER RANGE RESOLUTION
@@ -581,24 +582,20 @@ function renderMonthPresetButtons(){
   ).join('');
 }
 
-/* Gasto por plaza dentro de un rango. La pestaña "por plaza" es mensual
-   (igual que el respaldo general), así que aplicamos el mismo criterio de
-   "mes completo si se traslapa con el rango". */
+/* Gasto por plaza dentro de un rango. Viene de ALL_ADS_LIVE_BY_PLAZA (datos
+   diarios reales de campañas de Google Ads) — no tiene respaldo en Sheet, así
+   que si la API no está conectada esto simplemente da $0 por plaza (ver el
+   aviso que muestra renderPlazaTab en ese caso). */
 function spendByPlazaForRange(range){
-  const out = { [PLAZA_NL]: 0, [PLAZA_CDMX_EDOMEX]: 0 };
-  ALL_ADS_PLAZA.forEach(a=>{
-    const monthStart = a.fecha;
-    const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth()+1, 0, 23,59,59,999);
-    if(monthStart <= range.end && monthEnd >= range.start){
-      out[PLAZA_NL] += a.spendNL;
-      out[PLAZA_CDMX_EDOMEX] += a.spendCDMXEdomex;
-    }
-  });
+  const out = {}; ALL_PLAZAS.forEach(p => out[p] = 0);
+  ALL_ADS_LIVE_BY_PLAZA
+    .filter(a => a.fecha >= range.start && a.fecha <= range.end)
+    .forEach(a => { out[a.plaza] = (out[a.plaza]||0) + a.spend; });
   return out;
 }
 
-/* Tabla mensual por plaza: combina inversión (por plaza) con leads/mql/posibleSql/sql
-   agrupados por la misma plaza (derivada de "Ciudad"). */
+/* Tabla mensual por plaza: combina inversión por plaza (en vivo, por campaña)
+   con leads/mql/posibleSql/sql agrupados por la misma plaza (derivada de "Ciudad"). */
 function buildPlazaMonthlyTable(){
   const map = {}; // key = `${monthKey}|${plaza}`
   function bucket(mk, plaza){
@@ -606,13 +603,11 @@ function buildPlazaMonthlyTable(){
     if(!map[k]) map[k] = { monthKey: mk, plaza, spend:0, leads:0, mql:0, posibleSql:0, sql:0 };
     return map[k];
   }
-  ALL_ADS_PLAZA.forEach(a=>{
-    const mk = monthKey(a.fecha);
-    bucket(mk, PLAZA_NL).spend += a.spendNL;
-    bucket(mk, PLAZA_CDMX_EDOMEX).spend += a.spendCDMXEdomex;
+  ALL_ADS_LIVE_BY_PLAZA.forEach(a=>{
+    bucket(monthKey(a.fecha), a.plaza).spend += a.spend;
   });
   ALL_LEADS.forEach(l=>{
-    if(l.plaza !== PLAZA_NL && l.plaza !== PLAZA_CDMX_EDOMEX) return; // "Otra plaza" no tiene inversión que comparar
+    if(!ALL_PLAZAS.includes(l.plaza)) return; // "Otra plaza" no tiene inversión que comparar
     const b = bucket(l.monthKey, l.plaza);
     b.leads += 1;
     if(l.isMQL) b.mql += 1;
@@ -901,24 +896,24 @@ function renderLeadsTable(leadsInRange){
 function renderPlazaTab(range, leadsInRange){
   // Alertas propias de esta pestaña
   const cards = [];
-  if(RAW_PLAZA_ERROR){
-    cards.push(`<div class="alert-card" style="--card-color:var(--danger)">
-      <div class="a-title">🔴 Error leyendo "Resumen mensual por plaza"</div>
-      <div class="a-text">${RAW_PLAZA_ERROR}</div>
+  if(!IS_ADS_LIVE){
+    cards.push(`<div class="alert-card" style="--card-color:var(--warning)">
+      <div class="a-title">⚠️ Gasto por plaza no disponible</div>
+      <div class="a-text">El gasto por plaza sale de emparejar campañas de Google Ads en vivo — no tiene respaldo en ningún Sheet. Mientras la API no esté conectada, el Gasto y los CPA de esta pestaña se muestran en $0 / — (no significa que el gasto real sea cero).</div>
     </div>`);
   }
   const otraPlaza = leadsInRange.filter(l=>l.plaza==='Otra plaza').length;
   if(otraPlaza > 0){
     cards.push(`<div class="alert-card" style="--card-color:var(--purple)">
       <div class="a-title">📍 ${fmtInt(otraPlaza)} leads con ciudad no reconocida</div>
-      <div class="a-text">No se pudieron agrupar en Nuevo León ni en CDMX/Estado de México (revisa el valor de "Ciudad" en esas filas). No se incluyen en las tarjetas ni la tabla de esta pestaña.</div>
+      <div class="a-text">No se pudieron agrupar en ninguna de las 3 plazas (revisa el valor de "Ciudad" en esas filas). No se incluyen en las tarjetas ni la tabla de esta pestaña.</div>
     </div>`);
   }
   document.getElementById('plazaAlertBanner').innerHTML = cards.join('');
 
   // KPIs por plaza (respetando el filtro de periodo global Y el selector de plaza)
   const spendByPlaza = spendByPlazaForRange(range);
-  const plazas = plazaFilter === 'all' ? [PLAZA_NL, PLAZA_CDMX_EDOMEX] : [plazaFilter];
+  const plazas = plazaFilter === 'all' ? ALL_PLAZAS : [plazaFilter];
   const kpiCards = [];
   plazas.forEach(plaza => {
     const leadsPlaza = leadsInRange.filter(l=>l.plaza===plaza);
@@ -1059,14 +1054,12 @@ function renderAll(){
    ========================================================================= */
 async function init(){
   try{
-    const [leadsResult, , plazaData] = await Promise.all([
+    const [leadsResult] = await Promise.all([
       fetchSheetTabSafe(SHEET_ID_LEADS, TAB_LEADS),
-      loadPaidMedia(),     // deja listos ALL_ADS_LIVE, ALL_ADS_SHEET y ALL_KEYWORDS
-      loadPlazaData()
+      loadPaidMedia(),     // deja listos ALL_ADS_LIVE, ALL_ADS_SHEET, ALL_ADS_LIVE_BY_PLAZA y ALL_KEYWORDS
     ]);
     RAW.leadsRows = leadsResult.rows;
     RAW.leadsError = leadsResult.error;
-    ALL_ADS_PLAZA = plazaData;
 
     processRawData();
     renderMonthPresetButtons();

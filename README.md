@@ -66,8 +66,17 @@ Google Ads en vivo **sólo** alimenta 3 cosas (decisión explícita del cliente)
 Por eso vas a ver dos números de "Gasto" ligeramente distintos en el dashboard (la tarjeta de arriba en vivo, vs. la tabla mensual con el del Sheet) — es intencional, no un error.
 
 ## 7. Pestaña "Por plaza"
-- Inversión: Sheet "Reporte Comercial", pestaña "Resumen mensual por plaza" — columna A (Mes), E (Inversión Nuevo León), H (Inversión CDMX y Estado de México).
-- Leads: Sheet "Plato - LEADS", columna "Ciudad", agrupada en esas mismas 2 plazas.
+Ahora son 3 plazas, y el gasto sale de Google Ads en vivo (ya no de un Sheet):
+
+- **Nuevo León** (incluye leads de Coahuila) — campañas: `RO_MX_PMX_PRO_MTY&COA_ComedoresIndustriales`, `Plato Express | 2023 | MTY-COA`
+- **San Luis Potosí y Guanajuato** — campañas: `RO_MX_SEA_PRO_SLP&MX&LG_ComedoresIndustriales`, `RO_MX_SEA_PRO_LG_ComedoresIndustriales`, `RO_MX_PMX_PRO_SLP&LG_ComedoresIndustriales`
+- **CDMX y Estado de México** — campaña: `RO_MX_SEA_PRO_CDMX_ComedoresIndustriales`
+
+El gasto se calcula emparejando el nombre EXACTO de campaña (constante `CAMPAIGN_PLAZA_MAP` en el código) contra `campaignDaily` de la API en vivo. Cualquier campaña que no esté en esa lista (nacionales, de marca, etc.) simplemente no se cuenta para este desglose. **No tiene respaldo en Sheets** — si la API no está conectada, la pestaña avisa que el gasto por plaza no está disponible en vez de mostrar $0 engañoso.
+
+Los leads siguen viniendo del Sheet "Plato - LEADS", columna "Ciudad", agrupados en estas mismas 3 plazas (más "Otra plaza" para ciudades no reconocidas). Hay un selector en la pestaña para ver una plaza a la vez o todas juntas.
+
+Si se agregan o renombran campañas de plaza a futuro, hay que actualizar `CAMPAIGN_PLAZA_MAP` en `index.html`.
 
 ## 8. Pestaña "Palabras clave"
 Por cada palabra clave configurada en la cuenta (las que activan la pauta): Estado (Activa/Pausada/Removida), Impresiones, Interacciones, % Interacción, Costo promedio, Costo, % Conversión, Conversiones, Costo por conversión. Sólo funciona con la API en vivo conectada.
