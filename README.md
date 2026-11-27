@@ -90,3 +90,15 @@ Una fila con "Fecha" vacía en el Sheet de leads (ej. una fila en blanco) hacía
 - El agrupamiento mensual de leads usa la columna **"Mes"** del Sheet (no la fecha).
 - Hay botones de "Mes específico" en el filtro de periodo, uno por cada mes con datos.
 - La pestaña "Resumen mensual" del Sheet de Ads sólo trae 2026 (se quitó 2025 para que las gráficas se lean mejor).
+
+## 11. Pestaña "Aprendizajes"
+Se genera sola, con reglas automáticas sobre el periodo que elijas arriba (no es texto escrito a mano ni análisis de IA). Tiene dos columnas: **Qué aprendimos** y **Recomendaciones · siguientes pasos** (con prioridad alta/media/baja).
+
+Qué revisa:
+- Embudo (Lead → MQL → Posible SQL → SQL) y costo por conversión / por SQL, y cómo cambió contra el periodo anterior.
+- Si Google Ads reporta bastante más (o menos) conversiones que leads hay en el Sheet.
+- Por plaza: inversión sin leads, y diferencia de costo por lead entre plazas (sólo compara plazas con 3+ leads).
+- Palabras clave: las que gastan sin convertir (≥5% del gasto y 10+ interacciones) y las que sí convierten.
+- Calidad de datos: leads sin correo, con correo personal, sin status, ciudad no reconocida, y descartados con su razón principal (columna "Razón de descarte" del Sheet).
+
+Notas: con menos de 10 leads avisa que es "muestra pequeña". En periodos cortos el gasto del Sheet es mensual, así que los CPA de MQL/Posible SQL/SQL se ven inflados (también lo avisa). Los umbrales viven en `computeInsights()` dentro de `index.html`.

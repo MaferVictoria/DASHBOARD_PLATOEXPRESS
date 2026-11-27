@@ -76,6 +76,12 @@
   .chart-card{ background:var(--surface); padding:1.75rem; border-radius:12px; box-shadow:var(--shadow); border:1px solid var(--border); margin-bottom:2rem; }
   .chart-card h3{ font-size:1rem; margin-bottom:1rem; color:var(--text); }
   .chart-card .chart-note{ font-size:.78rem; color:var(--text-muted); margin-top:.75rem; }
+  .insights-grid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:1.25rem; align-items:start; }
+  .insight-item{ border-left:4px solid var(--c,var(--info)); background:#f7faf8; border-radius:8px; padding:.85rem 1rem; margin-bottom:.75rem; }
+  .insight-item .it-title{ font-weight:800; font-size:.88rem; margin-bottom:.25rem; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
+  .insight-item .it-text{ font-size:.84rem; color:var(--text-muted); line-height:1.5; }
+  .prio-badge{ font-size:.66rem; font-weight:800; text-transform:uppercase; letter-spacing:.04em; padding:.12rem .5rem; border-radius:20px; background:var(--c,var(--info)); color:#fff; }
+  .insight-empty{ font-size:.85rem; color:var(--text-muted); }
   .chart-container{ position:relative; height:360px; }
 
   .table-card{ background:var(--surface); padding:1.75rem; border-radius:12px; box-shadow:var(--shadow); border:1px solid var(--border); overflow-x:auto; margin-bottom:2rem; }
@@ -140,6 +146,7 @@
   <button class="tab-btn" data-tab="leads">🧾 Detalle de Leads</button>
   <button class="tab-btn" data-tab="plaza">🗺️ Por plaza</button>
   <button class="tab-btn" data-tab="keywords">🔑 Palabras clave</button>
+  <button class="tab-btn" data-tab="insights">💡 Aprendizajes</button>
 </div>
 
 <div id="loadingBox" class="loading"><div class="container"><div class="spinner"></div>Conectando con las fuentes de datos...</div></div>
@@ -217,6 +224,26 @@
           <tbody id="plazaTableBody"></tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <div id="tab-insights" class="tab-content">
+    <div class="container">
+      <div class="chart-card" style="margin-bottom:1.25rem;">
+        <h3 id="insightsHeader">Aprendizajes del periodo</h3>
+        <div class="chart-note" id="insightsSub" style="margin-top:0;"></div>
+      </div>
+      <div class="insights-grid">
+        <div class="chart-card">
+          <h3>🧠 Qué aprendimos</h3>
+          <div id="insightsLearnings"></div>
+        </div>
+        <div class="chart-card">
+          <h3>🎯 Recomendaciones · siguientes pasos</h3>
+          <div id="insightsRecs"></div>
+        </div>
+      </div>
+      <div class="chart-note" style="margin:-.75rem 0 2rem;">Estos aprendizajes se generan automáticamente con reglas sobre los datos del periodo que elijas arriba (no es una opinión escrita a mano ni un análisis de IA). Sirven para detectar a dónde mirar primero; con pocos leads tómalos como señal, no como conclusión.</div>
     </div>
   </div>
 
@@ -660,6 +687,8 @@ function processRawData(){
     return {
       fecha, empresa: (n['empresa']||'').toString(), empleados, turnos,
       ciudad, plaza: plazaGroupFromCiudad(ciudad), status: (n['status']||'').toString().trim(),
+      isDescartado: normKey(n['status']).includes('descartad'),
+      razonDescarte: (n['razon de descarte']||'').toString().trim(),
       correo, isMQL, isSQL, isPosibleSQL, hasEmail: correo !== '', monthKey: monthKeyLead
     };
   }).filter(l => l && l.fecha);
@@ -1017,6 +1046,269 @@ function renderKeywordsTab(range){
     </tr>`).join('') || `<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:2rem;">Sin palabras clave en este período.</td></tr>`;
 }
 
+/* =========================================================================
+   APRENDIZAJES — reglas automáticas sobre el periodo seleccionado.
+   computeInsights() es una función pura (recibe números, devuelve textos) para
+   poder probarla sin el navegador. Las mismas definiciones del resto del
+   dashboard: CPA·Lead = Gasto en vivo ÷ Conversiones de Google Ads; CPA·SQL =
+   Gasto del Sheet ÷ SQL; gasto por plaza = campañas en vivo (CAMPAIGN_PLAZA_MAP).
+   ========================================================================= */
+function escapeHtml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function pctChange(curr, prev){ return (prev==null || prev===0) ? null : (curr-prev)/Math.abs(prev)*100; }
+function safeCpa(spend, n){ return n>0 ? spend/n : null; }
+const fmtSigned = v => (v>=0 ? '+' : '−') + Math.abs(v).toFixed(0) + '%';
+const fmtConv = v => Number.isInteger(v) ? fmtInt(v) : v.toFixed(1);
+
+function hintForDiscardReason(razon){
+  const t = normKey(razon);
+  if(/zona|ciudad|ubic|cobertura|fuera/.test(t)) return 'Parece un tema de ubicación: revisa la segmentación geográfica de las campañas y agrega ubicaciones o palabras negativas de ciudades que no atienden.';
+  if(/empleado|tamano|chic|peque|personas|minimo/.test(t)) return 'Parece un tema de tamaño de empresa: ajusta el mensaje y las palabras clave para atraer empresas más grandes, y agrega negativas como "oficina" o "pequeña empresa" si aplica.';
+  if(/precio|costo|caro|presupuesto/.test(t)) return 'Parece un tema de precio: aclara el valor o rango en el anuncio o la landing, antes del formulario, para filtrar antes del contacto.';
+  if(/no contesta|no responde|sin respuesta|no localiz|sin contacto/.test(t)) return 'Parece un tema de contacto: revisa el tiempo de primer contacto y que teléfono y correo del formulario sean válidos.';
+  if(/competenc|proveedor|ya tiene|ya cuenta/.test(t)) return 'Parece que ya tienen proveedor: considera mensajes de cambio o comparativos y una oferta de entrada más atractiva.';
+  return 'Atacar primero esta causa: es la que más leads está perdiendo.';
+}
+
+function computeInsights(ctx){
+  const L = [], R = [];
+  const c = ctx.cur, p = ctx.prev, q = ctx.quality;
+  const learn = (tone, title, text) => L.push({ tone, title, text });
+  const rec = (prio, title, text) => R.push({ prio, title, text });
+
+  if(c.leads === 0 && c.spendLive === 0 && c.spendSheet === 0){
+    learn('info', 'Sin actividad en el periodo', 'No hay leads ni gasto registrados en el periodo seleccionado. Elige otro periodo para ver aprendizajes.');
+    return { learnings: L, recommendations: R };
+  }
+
+  if(c.leads < 10){
+    learn('info', 'Muestra pequeña', `Sólo hay ${fmtInt(c.leads)} leads en el periodo: lo que sigue son señales, no conclusiones firmes.`);
+  }
+  if(!ctx.isLive){
+    learn('info', 'Google Ads en vivo no disponible', 'Gasto y conversiones salen del Sheet mensual, y no hay datos de keywords ni de gasto por plaza. Algunos aprendizajes no se pueden calcular.');
+  }
+  if(ctx.fineGrained){
+    learn('info', 'Ojo con el gasto en periodos cortos', 'El gasto del Sheet es mensual: en periodos de días o semanas se usa el mes completo, así que CPA MQL, Posible SQL y SQL se ven inflados. Para costos más fieles usa un mes completo.');
+  }
+
+  // Embudo
+  if(c.leads > 0){
+    learn(c.sql === 0 && c.leads >= 5 ? 'warn' : 'info', 'Así se movió el embudo',
+      `De ${fmtInt(c.leads)} leads, ${fmtInt(c.mql)} (${fmtPct(c.mql/c.leads*100)}) tienen correo empresarial (MQL), ${fmtInt(c.posibleSql)} son Posible SQL y ${fmtInt(c.sql)} (${fmtPct(c.sql/c.leads*100)}) son SQL.`);
+    if(c.sql === 0 && c.leads >= 5){
+      rec('alta', 'Revisar por qué no salió ningún SQL', 'Hubo leads pero ninguno cumplió el criterio de SQL (tamaño de empresa + turnos + correo empresarial). Revisa si el tráfico llega de empresas muy pequeñas o si falta capturar el correo.');
+    }
+  }
+
+  // Costo
+  const cpaLead = safeCpa(c.spendLive, c.conversionsLive);
+  const cpaSql = safeCpa(c.spendSheet, c.sql);
+  if(cpaLead != null || cpaSql != null){
+    const parts = [];
+    if(cpaLead != null) parts.push(`cada conversión de Google Ads cuesta ${fmtMXN(cpaLead)}`);
+    if(cpaSql != null) parts.push(`cada SQL cuesta ${fmtMXN(cpaSql)}`);
+    learn('info', 'Costo de adquisición', `En el periodo ${parts.join(' y ')}.`);
+  }
+
+  // Contra el periodo anterior
+  if(ctx.hasPrev && p){
+    const dSpend = pctChange(c.spendLive, p.spendLive);
+    const dLeads = pctChange(c.leads, p.leads);
+    const dSql = pctChange(c.sql, p.sql);
+    if(dSpend != null && dLeads != null){
+      const tail = dSql != null ? `, SQL ${fmtSigned(dSql)}` : '';
+      if(dSpend >= 10 && dLeads <= 0){
+        learn('warn', 'Más gasto, no más leads', `Contra el periodo anterior el gasto cambió ${fmtSigned(dSpend)} y los leads ${fmtSigned(dLeads)}${tail}.`);
+        rec('media', 'Entender qué pasó con la eficiencia', 'Si el gasto subió sin más leads, revisa qué campaña, plaza o keyword absorbió el aumento antes de seguir escalando.');
+      } else if(dSpend <= 0 && dLeads >= 10){
+        learn('good', 'Más leads con igual o menos gasto', `Contra el periodo anterior el gasto cambió ${fmtSigned(dSpend)} y los leads ${fmtSigned(dLeads)}${tail}.`);
+      } else {
+        learn('info', 'Contra el periodo anterior', `Gasto ${fmtSigned(dSpend)}, leads ${fmtSigned(dLeads)}${tail}.`);
+      }
+    }
+    const cpaSqlPrev = safeCpa(p.spendSheet, p.sql);
+    if(cpaSql != null && cpaSqlPrev != null){
+      const d = pctChange(cpaSql, cpaSqlPrev);
+      if(d >= 15){
+        learn('warn', 'El costo por SQL empeoró', `Cada SQL costó ${fmtMXN(cpaSql)} contra ${fmtMXN(cpaSqlPrev)} del periodo anterior (${fmtSigned(d)}).`);
+        rec('media', 'Revisar qué encareció el SQL', 'Cruza con las pestañas Por plaza y Palabras clave para ver si fue una plaza o unas keywords lo que subió el costo.');
+      } else if(d <= -15){
+        learn('good', 'El costo por SQL mejoró', `Cada SQL costó ${fmtMXN(cpaSql)} contra ${fmtMXN(cpaSqlPrev)} del periodo anterior (${fmtSigned(d)}).`);
+      }
+    }
+  }
+
+  // Conversiones de Google Ads vs. leads del pipeline
+  if(c.conversionsLive > 0 && c.leads > 0){
+    const ratio = c.conversionsLive / c.leads;
+    if(ratio >= 1.3){
+      learn('warn', 'Google Ads reporta más conversiones que leads en el Sheet', `${fmtConv(c.conversionsLive)} conversiones en Google Ads contra ${fmtInt(c.leads)} leads en el Sheet (${fmtPct((ratio-1)*100)} más).`);
+      rec('media', 'Cuadrar conversiones de Google Ads con el Sheet', 'Puede haber leads que no se están capturando en el Sheet, o conversiones duplicadas o de llamadas en Google Ads. Compara unas cuantas conversiones contra el Sheet.');
+    } else if(ratio <= 0.7){
+      learn('warn', 'Hay más leads en el Sheet que conversiones en Google Ads', `${fmtInt(c.leads)} leads en el Sheet contra ${fmtConv(c.conversionsLive)} conversiones en Google Ads.`);
+      rec('media', 'Revisar el seguimiento de conversiones', 'Puede que algunos formularios o llamadas no se midan como conversión (el CPA · Lead se vería más caro de lo real), o que haya leads de otras fuentes.');
+    }
+  }
+
+  // Plazas
+  if(ctx.isLive){
+    const withSpend = ctx.plazas.filter(x => x.spend > 0);
+    withSpend.filter(x => x.leads === 0).forEach(x => {
+      learn('warn', `${x.plaza}: inversión sin leads`, `Se invirtieron ${fmtMXN(x.spend)} y no entró ningún lead en el periodo.`);
+      rec('alta', `Revisar ${x.plaza}`, 'Hay inversión sin leads: revisa segmentación geográfica, landing, formulario y que la conversión se mida bien. Si la campaña es nueva, dale unos días antes de decidir.');
+    });
+    const comparable = withSpend.filter(x => x.leads >= 3);
+    if(comparable.length >= 2){
+      const sorted = [...comparable].sort((a, b) => a.spend/a.leads - b.spend/b.leads);
+      const best = sorted[0], worst = sorted[sorted.length-1];
+      const cb = best.spend/best.leads, cw = worst.spend/worst.leads;
+      if(cw/cb >= 1.5){
+        learn('info', 'Diferencia de costo entre plazas', `${best.plaza} genera leads a ${fmtMXN(cb)} cada uno y ${worst.plaza} a ${fmtMXN(cw)} (${(cw/cb).toFixed(1)} veces más).`);
+        rec('media', `Evaluar presupuesto entre ${worst.plaza} y ${best.plaza}`, 'Antes de mover dinero, confirma que la calidad también acompañe (SQL por plaza), no sólo el costo por lead.');
+      }
+    }
+  }
+  const sinSql = ctx.plazas.filter(x => x.leads >= 3 && x.sql === 0);
+  if(sinSql.length){
+    learn('info', 'Plazas con leads pero sin SQL', `${sinSql.map(x => x.plaza).join(', ')}: entraron leads pero ninguno llegó a SQL.`);
+    rec('baja', 'Revisar la calidad de leads por plaza', `En ${sinSql.map(x => x.plaza).join(', ')} revisa tamaño de empresa y correo de los leads: ahí se está quedando el embudo.`);
+  }
+
+  // Keywords
+  if(ctx.keywordsAvailable && ctx.keywords.length){
+    const totalCost = ctx.keywords.reduce((s, k) => s + k.cost, 0);
+    if(totalCost > 0){
+      const waste = ctx.keywords.filter(k => k.conversions === 0 && k.interactions >= 10 && k.cost/totalCost >= 0.05).sort((a, b) => b.cost - a.cost);
+      if(waste.length){
+        const sumW = waste.reduce((s, k) => s + k.cost, 0);
+        const top = waste.slice(0, 3).map(k => `"${k.keyword}" (${fmtMXN(k.cost)})`).join(', ');
+        learn('warn', 'Keywords que gastan sin convertir', `${fmtInt(waste.length)} keyword(s) acumulan ${fmtMXN(sumW)} (${fmtPct(sumW/totalCost*100)} del gasto en keywords) sin una sola conversión. Las más caras: ${top}.`);
+        rec('alta', 'Revisar las keywords sin conversiones', 'Agrega negativas, ajusta la concordancia o pausa si el patrón se repite en más de un periodo. Con pocas interacciones o campañas nuevas, espera antes de decidir.');
+      }
+      const best = ctx.keywords.filter(k => k.conversions > 0)
+        .sort((a, b) => b.conversions - a.conversions || a.cost/a.conversions - b.cost/b.conversions).slice(0, 3);
+      if(best.length){
+        learn('good', 'Keywords que sí convierten', best.map(k => `"${k.keyword}" (${fmtConv(k.conversions)} conv., ${fmtMXN(k.cost/k.conversions)} c/u)`).join(', ') + '.');
+        rec('media', 'Proteger las keywords que convierten', 'Asegura que no se queden sin presupuesto ni pierdan posición, y evalúa variaciones cercanas (otras concordancias o frases parecidas).');
+      }
+    }
+  }
+
+  // Calidad de los datos y descartes
+  if(q.total > 0){
+    if(q.sinCorreo/q.total >= 0.25){
+      learn('warn', 'Leads sin correo capturado', `${fmtInt(q.sinCorreo)} de ${fmtInt(q.total)} leads (${fmtPct(q.sinCorreo/q.total*100)}) no tienen correo en el Sheet, por eso no pueden contar como MQL ni SQL.`);
+      rec('alta', 'Completar la columna Correo', 'Mientras falte el correo, el MQL y el SQL se subestiman y su CPA se ve más caro de lo real.');
+    }
+    if(q.correoPersonal/q.total >= 0.2){
+      learn('warn', 'Muchos leads con correo personal', `${fmtInt(q.correoPersonal)} de ${fmtInt(q.total)} leads (${fmtPct(q.correoPersonal/q.total*100)}) llegaron con correo personal (gmail, hotmail, etc.), que no califica como MQL.`);
+      rec('media', 'Pedir correo corporativo en el formulario', 'Indica en el formulario que se necesita correo de la empresa, o valida el dominio al enviar.');
+    }
+    if(q.pendientes >= 5 && q.pendientes/q.total >= 0.3){
+      learn('info', 'Leads sin status', `${fmtInt(q.pendientes)} de ${fmtInt(q.total)} leads (${fmtPct(q.pendientes/q.total*100)}) siguen pendientes de revisar.`);
+      rec('media', 'Dar status a los leads pendientes', 'Sin status no se sabe cuántos se descartaron o siguen vivos, y el análisis de calidad queda incompleto.');
+    }
+    if(q.descartados >= 3){
+      const top = q.razones[0];
+      learn('info', 'Leads descartados', `${fmtInt(q.descartados)} de ${fmtInt(q.total)} leads (${fmtPct(q.descartados/q.total*100)}) están descartados.` + (top ? ` La razón más repetida: "${top.razon}" (${fmtInt(top.n)}).` : ' Aún no tienen razón de descarte capturada.'));
+      if(top) rec('media', `Atacar el descarte por "${top.razon}"`, hintForDiscardReason(top.razon));
+      else rec('baja', 'Capturar la razón de descarte', 'Sin razón de descarte no se puede saber qué ajustar en las campañas.');
+    }
+    if(q.otraPlaza > 0){
+      learn('info', 'Leads con ciudad no reconocida', `${fmtInt(q.otraPlaza)} leads no se pudieron asignar a ninguna plaza, por eso no aparecen en Por plaza.`);
+    }
+  }
+
+  if(!R.length){
+    rec('baja', 'Sin alertas con las reglas actuales', 'Mantén la operación y vuelve a revisar con el siguiente periodo; los aprendizajes se actualizan solos con los datos.');
+  }
+  const order = { alta: 0, media: 1, baja: 2 };
+  R.sort((a, b) => order[a.prio] - order[b.prio]);
+  return { learnings: L, recommendations: R };
+}
+
+function aggregateKeywordsForRange(range){
+  const map = {};
+  ALL_KEYWORDS.filter(r => r.fecha >= range.start && r.fecha <= range.end).forEach(r => {
+    const b = map[r.keyword] || (map[r.keyword] = { keyword: r.keyword, status: r.status, impressions: 0, interactions: 0, cost: 0, conversions: 0 });
+    b.impressions += r.impressions; b.interactions += r.interactions; b.cost += r.cost; b.conversions += r.conversions;
+  });
+  return Object.values(map);
+}
+
+function periodLabelText(){
+  const p = filters.preset;
+  const names = { today:'Hoy', yesterday:'Ayer', '7':'Últimos 7 días', '14':'Últimos 14 días', '30':'Últimos 30 días', thisMonth:'Mes actual', lastMonth:'Mes pasado', all:'Todo el histórico' };
+  if(p && p.startsWith('month:')) return monthLabel(p.slice(6));
+  if(p === 'custom') return 'Personalizado';
+  return names[p] || p;
+}
+
+function buildInsightsContext(range, leadsInRange){
+  const spendSheet = spendSheetForRange(range);
+  const mk = (leads, rng) => ({
+    ...computeKPIs(leads, spendSheetForRange(rng)),
+    spendLive: spendLiveForRange(rng),
+    conversionsLive: conversionsLiveForRange(rng),
+    spendSheet: spendSheetForRange(rng),
+  });
+  const cur = mk(leadsInRange, range);
+  const hasPrev = !(filters.preset === 'all' || (filters.preset === 'custom' && !filters.customStart));
+  let prev = null;
+  if(hasPrev){
+    const prevRange = previousRange(range);
+    prev = mk(filterByRange(ALL_LEADS, prevRange), prevRange);
+  }
+  const razonMap = {};
+  leadsInRange.filter(l => l.isDescartado && l.razonDescarte).forEach(l => {
+    const k = normKey(l.razonDescarte);
+    if(!razonMap[k]) razonMap[k] = { razon: l.razonDescarte, n: 0 };
+    razonMap[k].n += 1;
+  });
+  const quality = {
+    total: leadsInRange.length,
+    sinCorreo: leadsInRange.filter(l => !l.hasEmail).length,
+    correoPersonal: leadsInRange.filter(l => l.hasEmail && !l.isMQL).length,
+    descartados: leadsInRange.filter(l => l.isDescartado).length,
+    pendientes: leadsInRange.filter(l => !l.status).length,
+    razones: Object.values(razonMap).sort((a, b) => b.n - a.n),
+    otraPlaza: leadsInRange.filter(l => l.plaza === 'Otra plaza').length,
+  };
+  const spendByPlaza = spendByPlazaForRange(range);
+  const plazas = ALL_PLAZAS.map(pl => {
+    const k = computeKPIs(leadsInRange.filter(l => l.plaza === pl), 0);
+    return { plaza: pl, spend: spendByPlaza[pl] || 0, leads: k.leads, mql: k.mql, sql: k.sql };
+  });
+  return {
+    isLive: IS_ADS_LIVE, fineGrained: isFineGrainedPreset(), hasPrev, cur, prev, quality, plazas,
+    keywordsAvailable: IS_ADS_LIVE, keywords: IS_ADS_LIVE ? aggregateKeywordsForRange(range) : [],
+  };
+}
+
+function renderInsightsTab(range, leadsInRange){
+  const fmtD = d => d.toLocaleDateString('es-MX', { day:'2-digit', month:'short', year:'numeric' });
+  const wholeHistory = filters.preset === 'all' || range.start.getFullYear() < 2010;
+  document.getElementById('insightsHeader').textContent = 'Aprendizajes · ' + periodLabelText();
+  document.getElementById('insightsSub').textContent = wholeHistory
+    ? 'Todo el histórico disponible. Cambia el periodo arriba para ver otro corte.'
+    : `${fmtD(range.start)} → ${fmtD(range.end)}. Cambia el periodo arriba para ver otro corte.`;
+
+  const { learnings, recommendations } = computeInsights(buildInsightsContext(range, leadsInRange));
+  const toneColor = { good: 'var(--success)', warn: 'var(--warning)', info: 'var(--info)' };
+  const prioColor = { alta: 'var(--danger)', media: 'var(--warning)', baja: 'var(--info)' };
+
+  document.getElementById('insightsLearnings').innerHTML = learnings.map(i => `
+    <div class="insight-item" style="--c:${toneColor[i.tone]}">
+      <div class="it-title">${escapeHtml(i.title)}</div>
+      <div class="it-text">${escapeHtml(i.text)}</div>
+    </div>`).join('') || '<div class="insight-empty">Sin aprendizajes para este periodo.</div>';
+
+  document.getElementById('insightsRecs').innerHTML = recommendations.map(i => `
+    <div class="insight-item" style="--c:${prioColor[i.prio]}">
+      <div class="it-title"><span class="prio-badge">${i.prio}</span>${escapeHtml(i.title)}</div>
+      <div class="it-text">${escapeHtml(i.text)}</div>
+    </div>`).join('') || '<div class="insight-empty">Sin recomendaciones para este periodo.</div>';
+}
+
 function renderAll(){
   const range = resolveRange();
   const leadsInRange = filterByRange(ALL_LEADS, range);
@@ -1047,6 +1339,7 @@ function renderAll(){
   renderLeadsTable(leadsInRange);
   renderPlazaTab(range, leadsInRange);
   renderKeywordsTab(range);
+  renderInsightsTab(range, leadsInRange);
 }
 
 /* =========================================================================
